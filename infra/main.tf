@@ -62,32 +62,24 @@ data "aws_availability_zones" "available" {
 }
 
 # ---------------------------------------------------------------------------
-# Subnets (carved from 10.100.1.0/24 — two /26s across two AZs)
+# Subnets (private-a is the whole 10.100.10.0/24, matching what Davichi added;
+# public-a stays in 10.100.1.0/24)
 # ---------------------------------------------------------------------------
 
 resource "aws_subnet" "private_a" {
   vpc_id            = var.vpc_id
-  cidr_block        = "10.100.1.0/26"
+  cidr_block        = "10.100.10.0/24"
   availability_zone = data.aws_availability_zones.available.names[0]
 
   tags = { Name = "${var.project_name}-private-a" }
 }
 
-resource "aws_subnet" "private_b" {
-  vpc_id            = var.vpc_id
-  cidr_block        = "10.100.1.64/26"
-  availability_zone = data.aws_availability_zones.available.names[1]
-
-  tags = { Name = "${var.project_name}-private-b" }
-}
-
+# private-a is for the native Site-to-Site VPN path: it uses Davichi's
+# route table (DB + transit via VGW). That table has no IGW route, so tasks here
+# can't reach ECR/SES/Logs without VPC endpoints or an IGW route.
+# The scheduled task still runs in the bridge subnet.
 resource "aws_route_table_association" "private_a" {
   subnet_id      = aws_subnet.private_a.id
-  route_table_id = var.route_table_id
-}
-
-resource "aws_route_table_association" "private_b" {
-  subnet_id      = aws_subnet.private_b.id
   route_table_id = var.route_table_id
 }
 
@@ -102,6 +94,17 @@ resource "aws_route" "onprem_transit" {
   route_table_id         = var.route_table_id
   destination_cidr_block = var.onprem_transit_cidr_block
   gateway_id             = var.vpn_gateway_id
+}
+
+# Internet access for private-a (native VPN path). The task runs here with
+# assign_public_ip = true and reaches ECR/Logs/Secrets Manager/SES through the IGW;
+# JobPac traffic (10.128.13.0/24) still goes via the VGW (more specific route).
+# NOTE: var.route_table_id is Davichi's table (sophos-davichi-private) -- agree the
+# change with them before applying.
+resource "aws_route" "private_a_igw" {
+  route_table_id         = var.route_table_id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.main.id
 }
 
 # ---------------------------------------------------------------------------
@@ -525,10 +528,64 @@ resource "aws_scheduler_schedule" "main" {
       task_count          = 1
 
       network_configuration {
-        # TEMPORARY: routed through the bridge_temp subnet (temp_vpn_bridge.tf)
-        # while the on-prem Site-to-Site VPN routing is still being finished.
-        # Revert to aws_subnet.public_a.id once that's confirmed live.
-        subnets          = [aws_subnet.bridge_temp.id]
+        # Native Site-to-Site VPN path: private-a uses Davichi's route table (JobPac via
+        # the VGW) plus the 0.0.0.0/0 -> IGW route (aws_route.private_a_igw) so the task
+        # reaches ECR/Logs/Secrets/SES with a public IP.
+        # Fallback to the EC2 bridge: set this to [aws_subnet.bridge_temp.id].
+        subnets          = [aws_subnet.private_a.id]
+        security_groups  = [aws_security_group.task.id]
+        assign_public_ip = true
+      }
+    }
+
+    retry_policy {
+      maximum_event_age_in_seconds = 3600
+      maximum_retry_attempts       = 2
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Second export task: the extra tables (config/tables_extra.csv). Same image, task
+# definition, network, S3 prefix and retry policy as the main schedule above; it only
+# overrides TABLES_PATH. The 13 original tables stay in config/tables.csv.
+# ---------------------------------------------------------------------------
+
+resource "aws_scheduler_schedule" "extra" {
+  name       = "${var.project_name}-extra"
+  group_name = "default"
+
+  schedule_expression          = var.schedule_expression_extra
+  schedule_expression_timezone = var.schedule_timezone
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_ecs_cluster.main.arn
+    role_arn = aws_iam_role.scheduler.arn
+
+    # Same task definition/network/retry as the main schedule; only the table list differs.
+    input = jsonencode({
+      containerOverrides = [{
+        name        = var.project_name
+        environment = [{ name = "TABLES_PATH", value = "/app/config/tables_extra.csv" }]
+      }]
+    })
+
+    ecs_parameters {
+      task_definition_arn = aws_ecs_task_definition.main.arn
+      launch_type         = "FARGATE"
+      platform_version    = "LATEST"
+      task_count          = 1
+
+      network_configuration {
+        # Native Site-to-Site VPN path: private-a uses Davichi's route table (JobPac via
+        # the VGW) plus the 0.0.0.0/0 -> IGW route (aws_route.private_a_igw) so the task
+        # reaches ECR/Logs/Secrets/SES with a public IP.
+        # Fallback to the EC2 bridge: set this to [aws_subnet.bridge_temp.id].
+        subnets          = [aws_subnet.private_a.id]
         security_groups  = [aws_security_group.task.id]
         assign_public_ip = true
       }

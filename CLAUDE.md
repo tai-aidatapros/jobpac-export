@@ -18,6 +18,17 @@ region `ap-southeast-2`, profile `NWCI-Prod`.
 
 ## Current situation: temporary VPN bridge (as of 2026-08-25)
 
+> **UPDATE 2026-11-26: scheduler cut over to the native Site-to-Site VPN (`private-a`).**
+> The bridge below is now only a fallback; see the status banner at the top of
+> `docs/ec2-bridge-runbook.md` for the details, rollback, and the schedule-time note
+> (it fires at 16:00 Brisbane, not 2 AM). The history below is kept for context.
+
+
+> **Operational runbook** (inventory, health check, rebuild steps, subnet options,
+> Davichi VPC-change checklist): [`docs/ec2-bridge-runbook.md`](docs/ec2-bridge-runbook.md).
+> As of 2026-11-16 the return route is still not persisted, and Davichi (who manage
+> the Sophos/on-prem side) are planning a VPC change that involves the bridge EC2.
+
 ### Why this exists
 
 The task is meant to reach the on-prem DB2 server over the account's Site-to-Site VPN

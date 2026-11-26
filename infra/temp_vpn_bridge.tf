@@ -82,7 +82,7 @@ resource "aws_security_group" "bridge_temp" {
     from_port   = 449
     to_port     = 449
     protocol    = "tcp"
-    cidr_blocks = [aws_subnet.bridge_temp.cidr_block]
+    cidr_blocks = [aws_subnet.bridge_temp.cidr_block, aws_subnet.private_a.cidr_block]
   }
 
   ingress {
@@ -90,7 +90,7 @@ resource "aws_security_group" "bridge_temp" {
     from_port   = 8471
     to_port     = 8471
     protocol    = "tcp"
-    cidr_blocks = [aws_subnet.bridge_temp.cidr_block]
+    cidr_blocks = [aws_subnet.bridge_temp.cidr_block, aws_subnet.private_a.cidr_block]
   }
 
   ingress {
@@ -98,7 +98,7 @@ resource "aws_security_group" "bridge_temp" {
     from_port   = 8476
     to_port     = 8476
     protocol    = "tcp"
-    cidr_blocks = [aws_subnet.bridge_temp.cidr_block]
+    cidr_blocks = [aws_subnet.bridge_temp.cidr_block, aws_subnet.private_a.cidr_block]
   }
 
   egress {

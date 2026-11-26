@@ -98,6 +98,12 @@ variable "schedule_expression" {
   default     = "cron(0 16 ? * MON-FRI *)"
 }
 
+variable "schedule_expression_extra" {
+  description = "Cron for the second export task (config/tables_extra.csv). Same time zone as the main schedule. Offset from the main schedule so the two run folders (named to the second) never collide."
+  type        = string
+  default     = "cron(15 16 ? * MON-FRI *)"
+}
+
 variable "schedule_timezone" {
   description = "IANA timezone for the schedule expression"
   type        = string
